@@ -51,7 +51,8 @@ Routes de l'application :
 │   ├── .dockerignore
 │   └── nginx.conf
 ├── docs/
-│   └── supervision.md        # choix de supervision / journalisation
+│   ├── supervision.md        # choix de supervision / journalisation
+│   └── test-output.txt       # résultat d'exécution de test.sh
 ├── docker-compose.yml        # base commune
 ├── docker-compose.override.yml  # développement
 ├── docker-compose.prod.yml   # production
@@ -72,8 +73,8 @@ Routes de l'application :
 
 ### 1. Cloner le projet
 ```bash
-git clone <url-du-depot>
-cd projet-novacart
+git clone https://github.com/mathis-semery/NovaCart.git
+cd NovaCart
 ```
 
 ### 2. Configurer l'environnement
@@ -119,6 +120,12 @@ docker compose down -v   # supprime aussi les données
   avant le code, donc une modification du code ne relance pas `pip install`.
 - **HEALTHCHECK** dans le Dockerfile de `app` (et de `proxy`).
 - Variantes `slim` / `alpine` pour des images légères, `.dockerignore` pour réduire le contexte.
+- **Dockerfiles minimaux** : seules les options utiles sont gardées ; les valeurs par défaut
+  de Docker (`retries=3` des healthchecks, uid 1000 attribué par `useradd`) ne sont pas répétées.
+- **Serveur gunicorn** avec un seul worker (valeur par défaut) : suffisant pour une application
+  minimale limitée à 0,5 CPU en production. Pour plus de charge : `--workers (2 × CPU) + 1`.
+- **Nginx** en configuration minimale (`proxy_pass` vers `app:5000`). Les en-têtes
+  `X-Forwarded-*` ne sont pas transmis, car l'application ne les exploite pas.
 
 ### Docker Compose
 - `docker-compose.yml` : les 4 services, 2 réseaux, le volume nommé `db-data`.
@@ -165,6 +172,8 @@ Healthcheck sur chacun des 4 services et journalisation centralisée avec
 4. détruit puis recrée les conteneurs et vérifie que les données sont conservées ;
 5. arrête la pile.
 
+Résultat d'une exécution : [docs/test-output.txt](docs/test-output.txt).
+
 ## Difficultés rencontrées et solutions
 
 - **Ordre de démarrage** : l'application plantait si PostgreSQL n'était pas encore prêt.
@@ -176,6 +185,15 @@ Healthcheck sur chacun des 4 services et journalisation centralisée avec
   ports. Solution : le réseau `private` n'est rendu interne que dans le fichier de production.
 - **Fins de ligne sous Windows** : `test.sh` en CRLF ne s'exécute pas dans un conteneur/bash.
   Solution : `.gitattributes` force les fins de ligne LF.
+- **Healthcheck du proxy qui échoue au 2e test** : sans `-O /dev/null`, le `wget` d'Alpine
+  enregistre la page dans un fichier, puis refuse de l'écraser au test suivant
+  (`can't open 'health': File exists`). Solution : `wget -q -O /dev/null`.
+- **Variables de la base indispensables** : en simplifiant `docker-compose.yml`, la suppression
+  de `POSTGRES_DB` / `POSTGRES_USER` du service `db` laissait `/health` fonctionner mais faisait
+  échouer `/visits` (erreur 500, `password authentication failed for user "novacart"`) :
+  PostgreSQL créait alors l'utilisateur `postgres` au lieu de `novacart`. `test.sh` a détecté
+  le problème ; les deux variables ont été remises (il faut ensuite `docker compose down -v`,
+  car la base n'est initialisée qu'au premier démarrage du volume).
 
 ## Sources
 
