@@ -4,8 +4,6 @@ Conteneurisation de la plateforme e-commerce NovaCart : une application web à p
 services, déployée en une seule commande avec Docker Compose, avec deux environnements
 (développement et production), des données persistantes et une supervision minimale.
 
-> Projet en cours. À venir : environnement de production (secrets, limites de ressources), script de tests.
-
 ## Architecture
 
 ```
@@ -56,6 +54,8 @@ Routes de l'application :
 │   └── supervision.md        # choix de supervision / journalisation
 ├── docker-compose.yml        # base commune
 ├── docker-compose.override.yml  # développement
+├── docker-compose.prod.yml   # production
+├── test.sh
 ├── .env.example
 ├── .gitignore
 └── README.md
@@ -65,6 +65,8 @@ Routes de l'application :
 
 - Docker Engine ≥ 24
 - Docker Compose ≥ 2 (commande `docker compose`)
+- Git
+- `bash` et `curl` pour `test.sh` (sous Windows : Git Bash)
 
 ## Installation et utilisation
 
@@ -88,11 +90,23 @@ docker compose ps
 Application : http://localhost (via le proxy). En dev, ports de débogage aussi ouverts :
 app `5000`, db `5432`, cache `6379`.
 
-### 4. Arrêter et nettoyer
+### 4. Lancer l'environnement de production
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+Seul le port 80 du proxy est exposé.
+
+### 5. Tester
+```bash
+./test.sh
+```
+
+### 6. Arrêter et nettoyer
 ```bash
 docker compose down      # conserve les volumes
 docker compose down -v   # supprime aussi les données
 ```
+(En production, ajouter `-f docker-compose.yml -f docker-compose.prod.yml`.)
 
 ## Choix techniques
 
@@ -112,10 +126,25 @@ docker compose down -v   # supprime aussi les données
 - **`depends_on` + `condition: service_healthy`** : db et cache sains → app → proxy.
 - **Développement** (`docker-compose.override.yml`, chargé automatiquement) : code monté en
   volume avec rechargement à chaud (`gunicorn --reload`), ports exposés pour le débogage.
+- **Production** (`docker-compose.prod.yml`) : images figées (aucun volume de code),
+  aucun port interne exposé, `restart: always`, limites CPU/mémoire, réseau `private` en
+  `internal: true` (pas d'accès Internet pour db/cache ; app garde l'accès via le réseau
+  `public`, nécessaire pour que le proxy l'atteigne).
+
+### Configuration et secrets
+- Aucun mot de passe dans le dépôt ni dans les images : tout est dans `.env` (ignoré par Git),
+  `.env.example` ne contient que des valeurs d'exemple.
+- En **production**, le mot de passe de la base passe par un **secret Docker Compose**
+  (`db_password`), monté dans `/run/secrets/db_password` ; PostgreSQL le lit via
+  `POSTGRES_PASSWORD_FILE` et l'application via `DB_PASSWORD_FILE`. Le mot de passe
+  n'apparaît donc pas dans les variables d'environnement des conteneurs
+  (`docker inspect` ne le montre pas).
+- En développement, le mot de passe est passé par variable d'environnement pour simplifier.
 
 ### Persistance
 Les données PostgreSQL sont dans le volume nommé `db-data` : elles survivent à
 `docker compose down` et à la recréation des conteneurs (seul `down -v` les supprime).
+`test.sh` le prouve automatiquement.
 
 Démonstration manuelle :
 ```bash
@@ -128,3 +157,33 @@ curl http://localhost/visits     # {"db_visits": 4, ...} → données conservée
 ### Supervision
 Healthcheck sur chacun des 4 services et journalisation centralisée avec
 `docker compose logs`. Détails et justification : [docs/supervision.md](docs/supervision.md).
+
+### Tests (`test.sh`)
+1. démarre la pile (`docker compose up -d --build --wait`) ;
+2. vérifie que `/health` répond ;
+3. vérifie l'écriture en base (le compteur de `/visits` augmente) ;
+4. détruit puis recrée les conteneurs et vérifie que les données sont conservées ;
+5. arrête la pile.
+
+## Difficultés rencontrées et solutions
+
+- **Ordre de démarrage** : l'application plantait si PostgreSQL n'était pas encore prêt.
+  Solution : healthchecks + `depends_on: condition: service_healthy`.
+- **Mot de passe en dev vs prod** : PostgreSQL refuse que `POSTGRES_PASSWORD` et
+  `POSTGRES_PASSWORD_FILE` soient définis ensemble. Solution : le fichier de base ne définit
+  aucun mot de passe ; l'override de dev ajoute la variable, le fichier prod ajoute le secret.
+- **Ports en dev avec réseau interne** : un réseau `internal: true` empêche la publication de
+  ports. Solution : le réseau `private` n'est rendu interne que dans le fichier de production.
+- **Fins de ligne sous Windows** : `test.sh` en CRLF ne s'exécute pas dans un conteneur/bash.
+  Solution : `.gitattributes` force les fins de ligne LF.
+
+## Sources
+
+- Documentation Docker : https://docs.docker.com
+- Documentation Docker Compose (secrets, healthchecks, fichiers multiples) : https://docs.docker.com/compose/
+- Bonnes pratiques Dockerfile : https://docs.docker.com/develop/develop-images/dockerfile_best-practices/
+- Documentation Nginx (`proxy_pass`) : https://nginx.org/en/docs/
+- Images officielles Docker Hub : `postgres`, `redis`, `nginx`, `python` (variables `POSTGRES_*`, `*_FILE`)
+- Documentation Flask : https://flask.palletsprojects.com/
+
+Aucun code externe n'a été repris tel quel.

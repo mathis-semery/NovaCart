@@ -39,3 +39,5 @@ docker compose logs -f app proxy    # seulement certains services
 docker compose logs --since 10m db  # dix dernières minutes
 docker compose logs --tail 50 app   # 50 dernières lignes
 ```
+
+En production, ajouter `-f docker-compose.yml -f docker-compose.prod.yml` à chaque commande.
