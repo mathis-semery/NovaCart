@@ -1,0 +1,19 @@
+services:
+  app:
+    command: ["gunicorn", "--bind", "0.0.0.0:5000", "--reload", "app:app"]
+    environment:
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - ./app/src:/app
+    ports:
+      - "5000:5000"
+
+  db:
+    environment:
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+
+  cache:
+    ports:
+      - "6379:6379"
